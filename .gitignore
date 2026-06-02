@@ -1,0 +1,12 @@
+# Generated dashboards embed real token data from your transcripts -- never commit them.
+tokens.html
+*.tokboard.html
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# macOS
+.DS_Store
