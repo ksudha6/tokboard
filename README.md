@@ -74,6 +74,18 @@ Each assistant turn reports four token categories, shown as a stacked bar:
 "Total" is the sum of all four. Sub-agent (sidechain) turns are included in totals and
 flagged with a count on the chat and a `↳` marker on the step.
 
+## Effective cost vs raw counts
+
+Raw token counts overweight cache reads, which are cheap. The **Raw / Effective cost**
+toggle reweights every number by Anthropic's prompt-cache rates relative to fresh input:
+cache read 0.1x, cache write 1.25x (5-minute) or 2x (1-hour), output about 5x. In
+effective mode the bars, the per-chat total, and the sort all reflect real cost, so the
+largest line is the one worth optimizing.
+
+The **read:write ratio** card shows cache reuse: reads divided by writes. Above 3:1 is
+healthy (a cached prefix reused many times). Below 3:1 is cache thrash (the prefix rebuilt
+faster than it is reused), flagged in amber per chat.
+
 ## Layout
 
 - `app.py` -- everything: transcript parsing, the embedded HTML/CSS/JS page, serve and

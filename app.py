@@ -91,6 +91,11 @@ def parse_session(path, slug):
                     for key, field in CATEGORIES:
                         step[key] = int(usage.get(field) or 0)
                     step["total"] = sum(step[k] for k, _ in CATEGORIES)
+                    # 5m and 1h cache writes bill at different rates (1.25x vs 2x),
+                    # so the split is needed for accurate effective-cost weighting.
+                    cc = usage.get("cache_creation") or {}
+                    step["cache_create_5m"] = int(cc.get("ephemeral_5m_input_tokens") or 0)
+                    step["cache_create_1h"] = int(cc.get("ephemeral_1h_input_tokens") or 0)
                     steps.append(step)
 
     if not steps:
@@ -98,6 +103,8 @@ def parse_session(path, slug):
 
     totals = {key: sum(s[key] for s in steps) for key, _ in CATEGORIES}
     totals["total"] = sum(totals[k] for k, _ in CATEGORIES)
+    for extra in ("cache_create_5m", "cache_create_1h"):
+        totals[extra] = sum(s[extra] for s in steps)
     timestamps = [s["ts"] for s in steps if s["ts"]]
 
     return {
@@ -235,6 +242,19 @@ PAGE_TEMPLATE = r"""<!doctype html>
     text-overflow: ellipsis; }
   .step .schain { color: var(--cache_create); }
   .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .card .v.ok { color: var(--cache_read); }
+  .card .v.warn { color: var(--output); }
+  .controls { display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+    flex-wrap: wrap; }
+  .controls .ctl-label { color: var(--muted); font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px;
+    overflow: hidden; }
+  .seg button { background: var(--panel2); color: var(--muted); border: 0;
+    padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: var(--input); color: #fff; }
+  .weights { color: var(--muted); font-size: 12px; }
+  td .rw { font-variant-numeric: tabular-nums; }
+  td .rw.warn { color: var(--output); }
 </style>
 </head>
 <body>
@@ -245,6 +265,14 @@ PAGE_TEMPLATE = r"""<!doctype html>
 </header>
 <main>
   <div class="cards" id="cards"></div>
+  <div class="controls">
+    <span class="ctl-label">View</span>
+    <span class="seg">
+      <button data-mode="raw" class="on">Raw tokens</button>
+      <button data-mode="eff">Effective cost</button>
+    </span>
+    <span class="weights" id="weights"></span>
+  </div>
   <div class="legend">
     <span><i class="seg-input"></i>Input (fresh)</span>
     <span><i class="seg-cache_create"></i>Cache write</span>
@@ -254,8 +282,8 @@ PAGE_TEMPLATE = r"""<!doctype html>
   <table id="table">
     <thead><tr>
       <th>Chat</th><th>Branch</th><th class="num">Steps</th>
-      <th class="num">Input</th><th class="num">Cache R/W</th>
-      <th class="num">Output</th><th class="num">Total</th><th style="width:160px">Mix</th>
+      <th class="num">R:W</th><th class="num" id="totalHead">Total</th>
+      <th style="width:180px">Mix</th>
     </tr></thead>
     <tbody id="rows"></tbody>
   </table>
@@ -265,13 +293,17 @@ PAGE_TEMPLATE = r"""<!doctype html>
 const DATA = __DATA__;
 const DEFAULT_PROJECT = __DEFAULT__;
 const CATS = ["input", "cache_create", "cache_read", "output"];
+// Effective-cost weights relative to fresh input (=1), per Anthropic prompt-cache
+// pricing: cache read 0.1x, 5m cache write 1.25x, 1h cache write 2x, output ~5x.
+const W = { input: 1, read: 0.1, write5m: 1.25, write1h: 2.0, writeDefault: 1.25, output: 5 };
+const STATE = { slug: "all", mode: "raw" };
 
 function fmt(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
   if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
-  return String(n);
+  return String(Math.round(n));
 }
-function fmtFull(n) { return n.toLocaleString("en-US"); }
+function fmtFull(n) { return Math.round(n).toLocaleString("en-US"); }
 function fmtTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -284,12 +316,34 @@ function fmtDate(iso) {
 }
 function shortModel(m) { return m.replace(/^claude-/, "").replace(/-\d{8}$/, ""); }
 
-function bar(totals, scale) {
-  const width = scale > 0 ? Math.max(2, (totals.total / scale) * 100) : 0;
+// Per-category values for a totals/step object: raw counts, or effective-cost-weighted.
+function catValues(o, mode) {
+  if (mode === "eff") {
+    const known = (o.cache_create_5m || 0) + (o.cache_create_1h || 0);
+    const unknown = Math.max(0, (o.cache_create || 0) - known);
+    return {
+      input: (o.input || 0) * W.input,
+      cache_create: (o.cache_create_5m || 0) * W.write5m
+        + (o.cache_create_1h || 0) * W.write1h + unknown * W.writeDefault,
+      cache_read: (o.cache_read || 0) * W.read,
+      output: (o.output || 0) * W.output,
+    };
+  }
+  return { input: o.input, cache_create: o.cache_create, cache_read: o.cache_read, output: o.output };
+}
+function measure(o, mode) {
+  const c = catValues(o, mode);
+  return c.input + c.cache_create + c.cache_read + c.output;
+}
+
+function bar(o, scale, mode) {
+  const c = catValues(o, mode);
+  const tot = c.input + c.cache_create + c.cache_read + c.output;
+  const width = scale > 0 ? Math.max(2, (tot / scale) * 100) : 0;
   let inner = "";
-  for (const c of CATS) {
-    const pct = totals.total > 0 ? (totals[c] / totals.total) * 100 : 0;
-    inner += `<span class="seg-${c}" style="width:${pct}%"></span>`;
+  for (const k of CATS) {
+    const pct = tot > 0 ? (c[k] / tot) * 100 : 0;
+    inner += `<span class="seg-${k}" style="width:${pct}%"></span>`;
   }
   return `<div class="bar" style="width:${width}%">${inner}</div>`;
 }
@@ -298,68 +352,84 @@ function sessionsFor(slug) {
   return slug === "all" ? DATA.sessions : DATA.sessions.filter(s => s.project_slug === slug);
 }
 
-function render(slug) {
+function render() {
+  const { slug, mode } = STATE;
   const sessions = sessionsFor(slug);
-  const sum = { input: 0, cache_create: 0, cache_read: 0, output: 0, total: 0 };
-  for (const s of sessions) for (const k of Object.keys(sum)) sum[k] += s.totals[k];
+  const sum = { input: 0, cache_create: 0, cache_read: 0, output: 0, total: 0,
+    cache_create_5m: 0, cache_create_1h: 0 };
+  for (const s of sessions) for (const k of Object.keys(sum)) sum[k] += (s.totals[k] || 0);
+
+  const ratio = sum.cache_create > 0 ? sum.cache_read / sum.cache_create : 0;
+  const ratioOk = ratio >= 3;
+  const hasWrites = sum.cache_create > 0;
 
   const cards = [
-    ["Chats", String(sessions.length), ""],
-    ["Total tokens", fmt(sum.total), fmtFull(sum.total)],
-    ["Input (fresh)", fmt(sum.input), ""],
-    ["Cache read", fmt(sum.cache_read), ""],
-    ["Cache write", fmt(sum.cache_create), ""],
-    ["Output", fmt(sum.output), ""],
+    ["Chats", String(sessions.length), "", ""],
+    ["Total tokens", fmt(sum.total), fmtFull(sum.total), ""],
+    ["Effective cost", fmt(measure(sum, "eff")), "input-token-equiv", ""],
+    ["Read : write", hasWrites ? ratio.toFixed(1) + ":1" : "n/a",
+      hasWrites ? (ratioOk ? "healthy reuse" : "thrash risk (<3:1)") : "",
+      hasWrites ? (ratioOk ? "ok" : "warn") : ""],
+    ["Cache read", fmt(sum.cache_read), "", ""],
+    ["Cache write", fmt(sum.cache_create), "", ""],
+    ["Output", fmt(sum.output), "", ""],
+    ["Input (fresh)", fmt(sum.input), "", ""],
   ];
   document.getElementById("cards").innerHTML = cards.map(
-    ([k, v, sub]) => `<div class="card"><div class="k">${k}</div><div class="v">${v}</div>` +
+    ([k, v, sub, cls]) => `<div class="card"><div class="k">${k}</div>` +
+      `<div class="v${cls ? " " + cls : ""}">${v}</div>` +
       (sub ? `<div class="sub">${sub}</div>` : "") + `</div>`).join("");
 
-  const scale = sessions.reduce((m, s) => Math.max(m, s.totals.total), 0);
+  document.getElementById("totalHead").textContent = mode === "eff" ? "Eff. cost" : "Total";
+  document.getElementById("weights").textContent = mode === "eff"
+    ? "weighted: input 1x, cache read 0.1x, cache write 1.25-2x, output 5x"
+    : "";
+
+  const sorted = sessions.slice().sort((a, b) => measure(b.totals, mode) - measure(a.totals, mode));
+  const scale = sorted.reduce((m, s) => Math.max(m, measure(s.totals, mode)), 0);
   const rows = document.getElementById("rows");
   rows.innerHTML = "";
   document.getElementById("empty").style.display = sessions.length ? "none" : "block";
 
-  for (const s of sessions) {
+  for (const s of sorted) {
     const tr = document.createElement("tr");
     tr.className = "session";
-    const cacheRW = s.totals.cache_read + s.totals.cache_create;
+    const r = s.totals.cache_create > 0 ? s.totals.cache_read / s.totals.cache_create : 0;
+    const rwTxt = s.totals.cache_create > 0 ? r.toFixed(1) : "n/a";
+    const rwCls = (s.totals.cache_create > 0 && r < 3) ? " warn" : "";
     const chain = s.sidechain_count ? ` <span class="meta">(${s.sidechain_count} sub-agent)</span>` : "";
     tr.innerHTML =
       `<td><div class="title">${escapeHtml(s.title)}</div>` +
       `<div class="meta">${fmtDate(s.started)} &middot; ${s.id.slice(0, 8)}${chain}</div></td>` +
       `<td class="meta">${escapeHtml(s.branch)}</td>` +
       `<td class="num">${s.step_count}</td>` +
-      `<td class="num">${fmt(s.totals.input)}</td>` +
-      `<td class="num">${fmt(cacheRW)}</td>` +
-      `<td class="num">${fmt(s.totals.output)}</td>` +
-      `<td class="num">${fmt(s.totals.total)}</td>` +
-      `<td>${bar(s.totals, scale)}</td>`;
+      `<td class="num"><span class="rw${rwCls}">${rwTxt}</span></td>` +
+      `<td class="num">${fmt(measure(s.totals, mode))}</td>` +
+      `<td>${bar(s.totals, scale, mode)}</td>`;
     const detail = document.createElement("tr");
     detail.className = "detail";
     detail.style.display = "none";
-    detail.innerHTML = `<td colspan="8"><div class="steps"></div></td>`;
-    let built = false;
+    detail.innerHTML = `<td colspan="6"><div class="steps"></div></td>`;
     tr.addEventListener("click", () => {
       const open = detail.style.display !== "none";
       detail.style.display = open ? "none" : "table-row";
-      if (!built && !open) { buildSteps(detail.querySelector(".steps"), s); built = true; }
+      if (!open) buildSteps(detail.querySelector(".steps"), s, mode);
     });
     rows.appendChild(tr);
     rows.appendChild(detail);
   }
 }
 
-function buildSteps(container, s) {
-  const scale = s.steps.reduce((m, st) => Math.max(m, st.total), 0);
+function buildSteps(container, s, mode) {
+  const scale = s.steps.reduce((m, st) => Math.max(m, measure(st, mode)), 0);
   let html = `<h4>${s.step_count} steps</h4>`;
   for (const st of s.steps) {
     html +=
       `<div class="step">` +
       `<span class="stime">${fmtTime(st.ts)}</span>` +
       `<span class="smodel">${escapeHtml(shortModel(st.model))}${st.sidechain ? ' <span class="schain">&#x21b3;</span>' : ""}</span>` +
-      bar(st, scale) +
-      `<span class="num" style="color:var(--muted)">${fmtFull(st.total)}</span>` +
+      bar(st, scale, mode) +
+      `<span class="num" style="color:var(--muted)">${fmtFull(measure(st, mode))}</span>` +
       `</div>`;
   }
   container.innerHTML = html;
@@ -379,10 +449,18 @@ function init() {
   sel.innerHTML = opts.join("");
   sel.value = DEFAULT_PROJECT;
   if (sel.value !== DEFAULT_PROJECT) sel.value = "all";
-  sel.addEventListener("change", () => render(sel.value));
+  STATE.slug = sel.value;
+  sel.addEventListener("change", () => { STATE.slug = sel.value; render(); });
+  for (const btn of document.querySelectorAll(".seg button")) {
+    btn.addEventListener("click", () => {
+      STATE.mode = btn.dataset.mode;
+      for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("on", b === btn);
+      render();
+    });
+  }
   document.getElementById("gen").textContent =
     "generated " + new Date(DATA.generatedAt).toLocaleString("en-US");
-  render(sel.value);
+  render();
 }
 init();
 </script>
