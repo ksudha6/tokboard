@@ -50,6 +50,32 @@ def _first_real_prompt(content):
     return None
 
 
+def _usage_step(record, sidechain):
+    """Build a step dict from an assistant record, or None if it has no usage.
+
+    sidechain=None defers to the record's own isSidechain flag (main transcript);
+    sidechain=True forces it (sub-agent transcripts, which omit the flag).
+    """
+    msg = record.get("message") or {}
+    usage = msg.get("usage")
+    if not usage:
+        return None
+    step = {
+        "ts": record.get("timestamp"),
+        "model": msg.get("model") or "",
+        "sidechain": bool(record.get("isSidechain")) if sidechain is None else sidechain,
+    }
+    for key, field in CATEGORIES:
+        step[key] = int(usage.get(field) or 0)
+    step["total"] = sum(step[k] for k, _ in CATEGORIES)
+    # 5m and 1h cache writes bill at different rates (1.25x vs 2x),
+    # so the split is needed for accurate effective-cost weighting.
+    cc = usage.get("cache_creation") or {}
+    step["cache_create_5m"] = int(cc.get("ephemeral_5m_input_tokens") or 0)
+    step["cache_create_1h"] = int(cc.get("ephemeral_1h_input_tokens") or 0)
+    return step
+
+
 def parse_session(path, slug):
     """Parse one transcript file into a session record, or None if it has no usage."""
     title = None
@@ -80,26 +106,33 @@ def parse_session(path, slug):
                 msg = d.get("message") or {}
                 fallback_prompt = _first_real_prompt(msg.get("content"))
             elif kind == "assistant":
-                msg = d.get("message") or {}
-                usage = msg.get("usage")
-                if usage:
-                    step = {
-                        "ts": d.get("timestamp"),
-                        "model": msg.get("model") or "",
-                        "sidechain": bool(d.get("isSidechain")),
-                    }
-                    for key, field in CATEGORIES:
-                        step[key] = int(usage.get(field) or 0)
-                    step["total"] = sum(step[k] for k, _ in CATEGORIES)
-                    # 5m and 1h cache writes bill at different rates (1.25x vs 2x),
-                    # so the split is needed for accurate effective-cost weighting.
-                    cc = usage.get("cache_creation") or {}
-                    step["cache_create_5m"] = int(cc.get("ephemeral_5m_input_tokens") or 0)
-                    step["cache_create_1h"] = int(cc.get("ephemeral_1h_input_tokens") or 0)
+                step = _usage_step(d, None)
+                if step:
                     steps.append(step)
+
+    # Sub-agent (delegated) turns live in <session>/subagents/*.jsonl, separate from the
+    # main transcript and usually on cheaper models. Fold them in so totals and the
+    # per-model view account for delegation.
+    session_dir = os.path.splitext(path)[0]
+    for sub in sorted(glob.glob(os.path.join(session_dir, "subagents", "*.jsonl"))):
+        with open(sub, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if d.get("type") == "assistant":
+                    step = _usage_step(d, True)
+                    if step:
+                        steps.append(step)
 
     if not steps:
         return None
+
+    steps.sort(key=lambda s: s["ts"] or "")
 
     totals = {key: sum(s[key] for s in steps) for key, _ in CATEGORIES}
     totals["total"] = sum(totals[k] for k, _ in CATEGORIES)
@@ -255,6 +288,21 @@ PAGE_TEMPLATE = r"""<!doctype html>
   .weights { color: var(--muted); font-size: 12px; }
   td .rw { font-variant-numeric: tabular-nums; }
   td .rw.warn { color: var(--output); }
+  .bymodel { margin: 0 0 24px; }
+  .bm-title { color: var(--muted); font-size: 12px; text-transform: uppercase;
+    letter-spacing: .4px; margin-bottom: 8px; }
+  .bm-row { display: grid; grid-template-columns: 72px 1fr 40px auto; gap: 10px;
+    align-items: center; padding: 3px 0; font-size: 13px; }
+  .bm-name { font-weight: 600; text-transform: capitalize; }
+  .bm-track { background: var(--panel2); border-radius: 4px; height: 12px; overflow: hidden; }
+  .bm-fill { display: block; height: 100%; }
+  .bm-pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .bm-meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .bm-opus { color: #4c8dff; } .bm-fill.bm-opus { background: #4c8dff; }
+  .bm-sonnet { color: #b07cff; } .bm-fill.bm-sonnet { background: #b07cff; }
+  .bm-haiku { color: #2dd4bf; } .bm-fill.bm-haiku { background: #2dd4bf; }
+  .bm-other, .bm-unknown { color: #98a2b3; }
+  .bm-fill.bm-other, .bm-fill.bm-unknown { background: #98a2b3; }
 </style>
 </head>
 <body>
@@ -265,6 +313,7 @@ PAGE_TEMPLATE = r"""<!doctype html>
 </header>
 <main>
   <div class="cards" id="cards"></div>
+  <div class="bymodel" id="bymodel"></div>
   <div class="controls">
     <span class="ctl-label">View</span>
     <span class="seg">
@@ -296,7 +345,23 @@ const CATS = ["input", "cache_create", "cache_read", "output"];
 // Effective-cost weights relative to fresh input (=1), per Anthropic prompt-cache
 // pricing: cache read 0.1x, 5m cache write 1.25x, 1h cache write 2x, output ~5x.
 const W = { input: 1, read: 0.1, write5m: 1.25, write1h: 2.0, writeDefault: 1.25, output: 5 };
+// Cross-model price factor: a model's input price relative to Opus input
+// (Opus 1.0, Sonnet ~0.2, Haiku ~0.067). Lets effective cost sum across models in
+// Opus-input-equivalent units. Unknown models are counted at the Opus rate.
+const PRICE = { opus: 1.0, sonnet: 0.2, haiku: 0.0667 };
 const STATE = { slug: "all", mode: "raw" };
+
+function modelFamily(m) {
+  m = m || "";
+  if (m.includes("opus")) return "opus";
+  if (m.includes("sonnet")) return "sonnet";
+  if (m.includes("haiku")) return "haiku";
+  return m ? "other" : "unknown";
+}
+function priceFactor(m) {
+  const f = PRICE[modelFamily(m)];
+  return f != null ? f : 1.0;
+}
 
 function fmt(n) {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
@@ -316,33 +381,43 @@ function fmtDate(iso) {
 }
 function shortModel(m) { return m.replace(/^claude-/, "").replace(/-\d{8}$/, ""); }
 
-// Per-category values for a totals/step object: raw counts, or effective-cost-weighted.
-function catValues(o, mode) {
-  if (mode === "eff") {
-    const known = (o.cache_create_5m || 0) + (o.cache_create_1h || 0);
-    const unknown = Math.max(0, (o.cache_create || 0) - known);
-    return {
-      input: (o.input || 0) * W.input,
-      cache_create: (o.cache_create_5m || 0) * W.write5m
-        + (o.cache_create_1h || 0) * W.write1h + unknown * W.writeDefault,
-      cache_read: (o.cache_read || 0) * W.read,
-      output: (o.output || 0) * W.output,
-    };
-  }
-  return { input: o.input, cache_create: o.cache_create, cache_read: o.cache_read, output: o.output };
+function rawCats(o) {
+  return { input: o.input || 0, cache_create: o.cache_create || 0,
+    cache_read: o.cache_read || 0, output: o.output || 0 };
 }
-function measure(o, mode) {
-  const c = catValues(o, mode);
-  return c.input + c.cache_create + c.cache_read + c.output;
+function zeroCats() { return { input: 0, cache_create: 0, cache_read: 0, output: 0 }; }
+function addCats(a, b) { for (const k of CATS) a[k] += b[k]; return a; }
+function sumCats(c) { return c.input + c.cache_create + c.cache_read + c.output; }
+
+// Effective (Opus-input-equivalent) categories for ONE step, scaled by its model price.
+function effCatsStep(st) {
+  const known = (st.cache_create_5m || 0) + (st.cache_create_1h || 0);
+  const unknown = Math.max(0, (st.cache_create || 0) - known);
+  const f = priceFactor(st.model);
+  return {
+    input: f * (st.input || 0) * W.input,
+    cache_create: f * ((st.cache_create_5m || 0) * W.write5m
+      + (st.cache_create_1h || 0) * W.write1h + unknown * W.writeDefault),
+    cache_read: f * (st.cache_read || 0) * W.read,
+    output: f * (st.output || 0) * W.output,
+  };
+}
+function effCatsOf(steps) {
+  const acc = zeroCats();
+  for (const st of steps) addCats(acc, effCatsStep(st));
+  return acc;
+}
+// Category object for a session in the chosen mode (eff summed per-step for pricing).
+function sessionCats(s, mode) {
+  return mode === "eff" ? effCatsOf(s.steps) : rawCats(s.totals);
 }
 
-function bar(o, scale, mode) {
-  const c = catValues(o, mode);
-  const tot = c.input + c.cache_create + c.cache_read + c.output;
+function bar(cats, scale) {
+  const tot = sumCats(cats);
   const width = scale > 0 ? Math.max(2, (tot / scale) * 100) : 0;
   let inner = "";
   for (const k of CATS) {
-    const pct = tot > 0 ? (c[k] / tot) * 100 : 0;
+    const pct = tot > 0 ? (cats[k] / tot) * 100 : 0;
     inner += `<span class="seg-${k}" style="width:${pct}%"></span>`;
   }
   return `<div class="bar" style="width:${width}%">${inner}</div>`;
@@ -355,18 +430,24 @@ function sessionsFor(slug) {
 function render() {
   const { slug, mode } = STATE;
   const sessions = sessionsFor(slug);
-  const sum = { input: 0, cache_create: 0, cache_read: 0, output: 0, total: 0,
-    cache_create_5m: 0, cache_create_1h: 0 };
-  for (const s of sessions) for (const k of Object.keys(sum)) sum[k] += (s.totals[k] || 0);
 
+  const sum = zeroCats();
+  let rawTotal = 0;
+  const allSteps = [];
+  for (const s of sessions) {
+    addCats(sum, rawCats(s.totals));
+    rawTotal += s.totals.total || 0;
+    for (const st of s.steps) allSteps.push(st);
+  }
   const ratio = sum.cache_create > 0 ? sum.cache_read / sum.cache_create : 0;
   const ratioOk = ratio >= 3;
   const hasWrites = sum.cache_create > 0;
+  const effSum = sumCats(effCatsOf(allSteps));
 
   const cards = [
     ["Chats", String(sessions.length), "", ""],
-    ["Total tokens", fmt(sum.total), fmtFull(sum.total), ""],
-    ["Effective cost", fmt(measure(sum, "eff")), "input-token-equiv", ""],
+    ["Total tokens", fmt(rawTotal), fmtFull(rawTotal), ""],
+    ["Effective cost", fmt(effSum), "opus-input-equiv", ""],
     ["Read : write", hasWrites ? ratio.toFixed(1) + ":1" : "n/a",
       hasWrites ? (ratioOk ? "healthy reuse" : "thrash risk (<3:1)") : "",
       hasWrites ? (ratioOk ? "ok" : "warn") : ""],
@@ -380,13 +461,16 @@ function render() {
       `<div class="v${cls ? " " + cls : ""}">${v}</div>` +
       (sub ? `<div class="sub">${sub}</div>` : "") + `</div>`).join("");
 
+  renderByModel(allSteps);
+
   document.getElementById("totalHead").textContent = mode === "eff" ? "Eff. cost" : "Total";
   document.getElementById("weights").textContent = mode === "eff"
-    ? "weighted: input 1x, cache read 0.1x, cache write 1.25-2x, output 5x"
+    ? "effective = Opus-input-equivalents: cache read 0.1x, write 1.25-2x, output 5x; Sonnet x0.2, Haiku x0.07"
     : "";
 
-  const sorted = sessions.slice().sort((a, b) => measure(b.totals, mode) - measure(a.totals, mode));
-  const scale = sorted.reduce((m, s) => Math.max(m, measure(s.totals, mode)), 0);
+  const measureSess = s => sumCats(sessionCats(s, mode));
+  const sorted = sessions.slice().sort((a, b) => measureSess(b) - measureSess(a));
+  const scale = sorted.reduce((m, s) => Math.max(m, measureSess(s)), 0);
   const rows = document.getElementById("rows");
   rows.innerHTML = "";
   document.getElementById("empty").style.display = sessions.length ? "none" : "block";
@@ -398,14 +482,15 @@ function render() {
     const rwTxt = s.totals.cache_create > 0 ? r.toFixed(1) : "n/a";
     const rwCls = (s.totals.cache_create > 0 && r < 3) ? " warn" : "";
     const chain = s.sidechain_count ? ` <span class="meta">(${s.sidechain_count} sub-agent)</span>` : "";
+    const cats = sessionCats(s, mode);
     tr.innerHTML =
       `<td><div class="title">${escapeHtml(s.title)}</div>` +
       `<div class="meta">${fmtDate(s.started)} &middot; ${s.id.slice(0, 8)}${chain}</div></td>` +
       `<td class="meta">${escapeHtml(s.branch)}</td>` +
       `<td class="num">${s.step_count}</td>` +
       `<td class="num"><span class="rw${rwCls}">${rwTxt}</span></td>` +
-      `<td class="num">${fmt(measure(s.totals, mode))}</td>` +
-      `<td>${bar(s.totals, scale, mode)}</td>`;
+      `<td class="num">${fmt(sumCats(cats))}</td>` +
+      `<td>${bar(cats, scale)}</td>`;
     const detail = document.createElement("tr");
     detail.className = "detail";
     detail.style.display = "none";
@@ -420,18 +505,48 @@ function render() {
   }
 }
 
+function renderByModel(steps) {
+  const by = {};
+  for (const st of steps) {
+    const fam = modelFamily(st.model);
+    const b = by[fam] || (by[fam] = { steps: 0, raw: 0, eff: 0 });
+    b.steps += 1;
+    b.raw += st.total || 0;
+    b.eff += sumCats(effCatsStep(st));
+  }
+  const fams = Object.keys(by).sort((a, b) => by[b].eff - by[a].eff);
+  const el = document.getElementById("bymodel");
+  if (!fams.length) { el.innerHTML = ""; return; }
+  const totalEff = fams.reduce((t, f) => t + by[f].eff, 0) || 1;
+  let html = `<div class="bm-title">By model (effective cost share)</div>`;
+  for (const f of fams) {
+    const b = by[f];
+    const pct = (b.eff / totalEff) * 100;
+    html +=
+      `<div class="bm-row">` +
+      `<span class="bm-name bm-${f}">${f}</span>` +
+      `<span class="bm-track"><span class="bm-fill bm-${f}" style="width:${pct}%"></span></span>` +
+      `<span class="bm-pct">${pct.toFixed(0)}%</span>` +
+      `<span class="bm-meta">${fmt(b.raw)} raw &middot; ${fmt(b.eff)} eff &middot; ${b.steps} steps</span>` +
+      `</div>`;
+  }
+  el.innerHTML = html;
+}
+
 function buildSteps(container, s, mode) {
-  const scale = s.steps.reduce((m, st) => Math.max(m, measure(st, mode)), 0);
+  const cats = s.steps.map(st => mode === "eff" ? effCatsStep(st) : rawCats(st));
+  const scale = cats.reduce((m, c) => Math.max(m, sumCats(c)), 0);
   let html = `<h4>${s.step_count} steps</h4>`;
-  for (const st of s.steps) {
+  s.steps.forEach((st, i) => {
+    const c = cats[i];
     html +=
       `<div class="step">` +
       `<span class="stime">${fmtTime(st.ts)}</span>` +
       `<span class="smodel">${escapeHtml(shortModel(st.model))}${st.sidechain ? ' <span class="schain">&#x21b3;</span>' : ""}</span>` +
-      bar(st, scale, mode) +
-      `<span class="num" style="color:var(--muted)">${fmtFull(measure(st, mode))}</span>` +
+      bar(c, scale) +
+      `<span class="num" style="color:var(--muted)">${fmtFull(sumCats(c))}</span>` +
       `</div>`;
-  }
+  });
   container.innerHTML = html;
 }
 

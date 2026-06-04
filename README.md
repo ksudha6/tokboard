@@ -4,9 +4,11 @@ Visualize Claude Code token usage per chat and per step.
 
 Claude Code records every session as a transcript (`~/.claude/projects/<slug>/*.jsonl`),
 and every assistant turn in that file carries a `usage` block with token counts.
-tokboard reads those existing files and renders a single HTML page: a project dropdown,
-per-chat totals, and a per-step drill-down. It is read-only, has no third-party
-dependencies, and makes no network calls.
+Sub-agent (delegated) turns are recorded separately under `<session>/subagents/*.jsonl`,
+usually on cheaper models; tokboard folds these in so totals and the per-model view
+account for delegation. It reads those existing files and renders a single HTML page: a
+project dropdown, per-chat totals, a by-model breakdown, and a per-step drill-down. It is
+read-only, has no third-party dependencies, and makes no network calls.
 
 ## Requirements
 
@@ -85,6 +87,20 @@ largest line is the one worth optimizing.
 The **read:write ratio** card shows cache reuse: reads divided by writes. Above 3:1 is
 healthy (a cached prefix reused many times). Below 3:1 is cache thrash (the prefix rebuilt
 faster than it is reused), flagged in amber per chat.
+
+Effective cost is also scaled across models so the numbers are comparable in money terms.
+Each model's tokens are converted to Opus-input-equivalents by its input price relative to
+Opus (Opus 1.0, Sonnet about 0.2, Haiku about 0.067). Without this, delegated Sonnet/Haiku
+tokens would be counted at Opus rates and delegation would look far more expensive than it
+is. The price factors are published list-price ratios, hardcoded; update them if pricing
+changes.
+
+## By model
+
+The **By model** panel splits effective cost across Opus, Sonnet, and Haiku. Raw token and
+step counts per model are exact; the effective-cost share depends on the price factors
+above. Because main-loop work is Opus and sub-agents are Sonnet/Haiku, this shows how much
+of the real cost delegation actually carries.
 
 ## Layout
 
