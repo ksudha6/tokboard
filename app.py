@@ -163,12 +163,12 @@ def _pretty_name(slug, project_path):
     return slug.lstrip("-").replace("-", "/")
 
 
-def collect():
+def collect(projects_dir=PROJECTS_DIR):
     """Scan all project transcript folders into {projects, sessions, generatedAt}."""
     projects = {}
     sessions = []
 
-    for slug_dir in sorted(glob.glob(os.path.join(PROJECTS_DIR, "*"))):
+    for slug_dir in sorted(glob.glob(os.path.join(projects_dir, "*"))):
         if not os.path.isdir(slug_dir):
             continue
         slug = os.path.basename(slug_dir)
@@ -212,6 +212,12 @@ def resolve_default(data, project_arg, cwd_arg):
                     or needle in p["name"].lower():
                 return p["slug"]
     return "all"
+
+
+def _resolve_projects_dir(arg):
+    """Transcript root: --projects-dir, else $TOKBOARD_PROJECTS_DIR, else the default."""
+    chosen = arg or os.environ.get("TOKBOARD_PROJECTS_DIR") or PROJECTS_DIR
+    return os.path.abspath(os.path.expanduser(chosen))
 
 
 PAGE_TEMPLATE = r"""<!doctype html>
@@ -593,13 +599,14 @@ def render_html(data, default_project):
 class _Handler(BaseHTTPRequestHandler):
     cli_project = None
     cli_cwd = None
+    projects_dir = PROJECTS_DIR
 
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path not in ("/", "/index.html"):
             self.send_error(404)
             return
-        data = collect()
+        data = collect(self.projects_dir)
         qs = parse_qs(parsed.query)
         project = qs.get("project", [None])[0]
         default = resolve_default(data, project or self.cli_project, self.cli_cwd) \
@@ -618,6 +625,7 @@ class _Handler(BaseHTTPRequestHandler):
 def cmd_serve(args):
     _Handler.cli_project = args.project
     _Handler.cli_cwd = args.cwd
+    _Handler.projects_dir = _resolve_projects_dir(args.projects_dir)
     server = HTTPServer((args.host, args.port), _Handler)
     url = f"http://{args.host}:{args.port}"
     print(f"tokboard serving at {url}  (Ctrl-C to stop)")
@@ -629,7 +637,7 @@ def cmd_serve(args):
 
 
 def cmd_build(args):
-    data = collect()
+    data = collect(_resolve_projects_dir(args.projects_dir))
     default = resolve_default(data, args.project, args.cwd)
     out = os.path.abspath(os.path.expanduser(args.out))
     with open(out, "w", encoding="utf-8") as fh:
@@ -647,12 +655,16 @@ def main():
     sp.add_argument("--port", type=int, default=8787)
     sp.add_argument("--project", help="default-select project by slug/path/name substring")
     sp.add_argument("--cwd", help="default-select project by exact working directory")
+    sp.add_argument("--projects-dir",
+                    help="transcript root (default ~/.claude/projects or $TOKBOARD_PROJECTS_DIR)")
     sp.set_defaults(func=cmd_serve)
 
     bp = sub.add_parser("build", help="write a static tokens.html snapshot")
     bp.add_argument("--out", default="tokens.html")
     bp.add_argument("--project", help="default-select project by slug/path/name substring")
     bp.add_argument("--cwd", help="default-select project by exact working directory")
+    bp.add_argument("--projects-dir",
+                    help="transcript root (default ~/.claude/projects or $TOKBOARD_PROJECTS_DIR)")
     bp.set_defaults(func=cmd_build)
 
     args = parser.parse_args()
