@@ -10,6 +10,16 @@ account for delegation. It reads those existing files and renders a single HTML 
 project dropdown, per-chat totals, a by-model breakdown, and a per-step drill-down. It is
 read-only, has no third-party dependencies, and makes no network calls.
 
+## Demo
+
+[demo/demo.html](demo/demo.html) is a self-contained page built from synthetic data
+(invented projects, prompts, and token counts -- no real transcripts). Open it in any
+browser to see every view without running anything:
+
+![tokboard dashboard](demo/screenshot.png)
+
+Regenerate it any time with `python3 demo/gen_sample.py`.
+
 ## Requirements
 
 Python 3.9+. Nothing else.
@@ -33,10 +43,18 @@ Options:
 ```sh
 python3 app.py serve --port 9000          # change port
 python3 app.py serve --cwd "$PWD"         # default the dropdown to the current project
-python3 app.py serve --project turbotonic # default by slug/path/name substring
+python3 app.py serve --project webshop    # default by slug/path/name substring
 ```
 
 You can also switch projects in the page, or pass `?project=<slug>` in the URL.
+
+By default tokboard reads `~/.claude/projects`. Point it elsewhere with `--projects-dir`
+(or the `TOKBOARD_PROJECTS_DIR` environment variable) on either command, for example to
+render the bundled sample data:
+
+```sh
+python3 app.py serve --projects-dir demo/sample-projects
+```
 
 ### Static snapshot (portable file)
 
@@ -57,11 +75,47 @@ Add a shell alias that defaults the view to wherever you are:
 
 ```sh
 # ~/.zshrc
-alias tokboard='python3 ~/Projects/tokboard/app.py serve --cwd "$PWD"'
+alias tokboard='python3 /path/to/tokboard/app.py serve --cwd "$PWD"'
 ```
 
 Then run `tokboard` from any repo; the dropdown opens on that project and you can switch
 to "All projects" or any other from the menu.
+
+## Embed in your project
+
+tokboard reads the central `~/.claude/projects` store, so embedding it ships the tool,
+never the data: a teammate who clones your repo sees their own transcripts for it, not
+yours. Embedding only makes the dashboard convenient to launch from a given repo;
+`--cwd "$PWD"` defaults the dropdown to that project.
+
+`app.py` is a single file with no dependencies, so the simplest embed is to vendor it and
+wrap it in a task:
+
+```sh
+mkdir -p tools && cp /path/to/tokboard/app.py tools/tokboard.py
+```
+
+```make
+# Makefile
+tokens:  ## open the token dashboard for this repo
+	python3 tools/tokboard.py serve --cwd "$(CURDIR)"
+```
+
+```json
+// package.json
+"scripts": { "tokens": "python3 tools/tokboard.py serve --cwd \"$PWD\"" }
+```
+
+To keep the vendored copy updatable instead of frozen, add it as a submodule and call it
+in place:
+
+```sh
+git submodule add <repo-url> tools/tokboard
+python3 tools/tokboard/app.py serve --cwd "$PWD"
+```
+
+For a machine-wide setup that covers every repo at once, prefer the alias above over
+embedding per project.
 
 ## What the numbers mean
 
@@ -106,3 +160,17 @@ of the real cost delegation actually carries.
 
 - `app.py` -- everything: transcript parsing, the embedded HTML/CSS/JS page, serve and
   build commands.
+- `demo/gen_sample.py` -- writes synthetic transcripts under `demo/sample-projects/` and
+  builds `demo/demo.html` from them.
+
+## Privacy
+
+tokboard reads only local files and makes no network calls, but your transcripts are
+private: session titles are your first prompt verbatim and the paths are real. A built
+`tokens.html` embeds all of that, so treat it like the transcripts themselves -- don't
+commit or publish one. To show tokboard publicly, share the synthetic [demo](#demo)
+instead. `tokens.html` and `*.tokboard.html` are gitignored for this reason.
+
+## License
+
+MIT -- see [LICENSE](LICENSE).

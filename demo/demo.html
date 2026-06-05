@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tokboard</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a;
+    --text: #e6e9ef; --muted: #98a2b3; --input: #4c8dff; --cache_create: #b07cff;
+    --cache_read: #2dd4bf; --output: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+    padding: 18px 24px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; letter-spacing: .5px; }
+  h1 span { color: var(--input); }
+  .gen { color: var(--muted); font-size: 12px; }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+  main { padding: 24px; max-width: 1100px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px; margin-bottom: 24px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; }
+  .card .k { color: var(--muted); font-size: 12px; text-transform: uppercase;
+    letter-spacing: .4px; }
+  .card .v { font-size: 22px; font-weight: 600; margin-top: 4px; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; color: var(--muted);
+    font-size: 12px; margin-bottom: 12px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+    margin-right: 6px; vertical-align: middle; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line);
+    vertical-align: middle; }
+  th { color: var(--muted); font-size: 12px; font-weight: 600; cursor: default; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.session { cursor: pointer; }
+  tr.session:hover { background: var(--panel); }
+  .title { font-weight: 500; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .bar { display: flex; height: 14px; border-radius: 4px; overflow: hidden;
+    background: var(--panel2); min-width: 60px; }
+  .bar span { display: block; height: 100%; }
+  .seg-input { background: var(--input); }
+  .seg-cache_create { background: var(--cache_create); }
+  .seg-cache_read { background: var(--cache_read); }
+  .seg-output { background: var(--output); }
+  .detail td { background: var(--panel); padding: 0; }
+  .steps { padding: 8px 16px 16px 16px; }
+  .steps h4 { margin: 8px 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .step { display: grid; grid-template-columns: 70px 110px 1fr 90px; gap: 10px;
+    align-items: center; padding: 3px 0; font-size: 12px; }
+  .step .stime { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .step .smodel { color: var(--muted); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  .step .schain { color: var(--cache_create); }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .card .v.ok { color: var(--cache_read); }
+  .card .v.warn { color: var(--output); }
+  .controls { display: flex; align-items: center; gap: 10px; margin-bottom: 12px;
+    flex-wrap: wrap; }
+  .controls .ctl-label { color: var(--muted); font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px;
+    overflow: hidden; }
+  .seg button { background: var(--panel2); color: var(--muted); border: 0;
+    padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  .seg button.on { background: var(--input); color: #fff; }
+  .weights { color: var(--muted); font-size: 12px; }
+  td .rw { font-variant-numeric: tabular-nums; }
+  td .rw.warn { color: var(--output); }
+  .bymodel { margin: 0 0 24px; }
+  .bm-title { color: var(--muted); font-size: 12px; text-transform: uppercase;
+    letter-spacing: .4px; margin-bottom: 8px; }
+  .bm-row { display: grid; grid-template-columns: 72px 1fr 40px auto; gap: 10px;
+    align-items: center; padding: 3px 0; font-size: 13px; }
+  .bm-name { font-weight: 600; text-transform: capitalize; }
+  .bm-track { background: var(--panel2); border-radius: 4px; height: 12px; overflow: hidden; }
+  .bm-fill { display: block; height: 100%; }
+  .bm-pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .bm-meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .bm-opus { color: #4c8dff; } .bm-fill.bm-opus { background: #4c8dff; }
+  .bm-sonnet { color: #b07cff; } .bm-fill.bm-sonnet { background: #b07cff; }
+  .bm-haiku { color: #2dd4bf; } .bm-fill.bm-haiku { background: #2dd4bf; }
+  .bm-other, .bm-unknown { color: #98a2b3; }
+  .bm-fill.bm-other, .bm-fill.bm-unknown { background: #98a2b3; }
+</style>
+</head>
+<body>
+<header>
+  <h1>tok<span>board</span></h1>
+  <label>Project <select id="project"></select></label>
+  <span class="gen" id="gen"></span>
+</header>
+<main>
+  <div class="cards" id="cards"></div>
+  <div class="bymodel" id="bymodel"></div>
+  <div class="controls">
+    <span class="ctl-label">View</span>
+    <span class="seg">
+      <button data-mode="raw" class="on">Raw tokens</button>
+      <button data-mode="eff">Effective cost</button>
+    </span>
+    <span class="weights" id="weights"></span>
+  </div>
+  <div class="legend">
+    <span><i class="seg-input"></i>Input (fresh)</span>
+    <span><i class="seg-cache_create"></i>Cache write</span>
+    <span><i class="seg-cache_read"></i>Cache read</span>
+    <span><i class="seg-output"></i>Output</span>
+  </div>
+  <table id="table">
+    <thead><tr>
+      <th>Chat</th><th>Branch</th><th class="num">Steps</th>
+      <th class="num">R:W</th><th class="num" id="totalHead">Total</th>
+      <th style="width:180px">Mix</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty" style="display:none">No chats found for this project.</div>
+</main>
+<script>
+const DATA = {"generatedAt": "2026-06-05T15:25:39.777135+00:00", "projects": [{"slug": "-Users-dev-ml-pipeline", "name": "ml-pipeline", "path": "/Users/dev/ml-pipeline", "sessions": 2, "total": 1670151}, {"slug": "-Users-dev-acme-webshop", "name": "acme-webshop", "path": "/Users/dev/acme-webshop", "sessions": 3, "total": 970872}, {"slug": "-Users-dev-infra-cli", "name": "infra-cli", "path": "/Users/dev/infra-cli", "sessions": 2, "total": 756325}], "sessions": [{"project_slug": "-Users-dev-ml-pipeline", "project_path": "/Users/dev/ml-pipeline", "id": "93bd04cf-95e6-658c-0cb1-3898f9ebdacc", "title": "Document the training config schema", "branch": "docs", "started": "2026-05-29T22:02:00.000Z", "ended": "2026-05-29T22:06:00.000Z", "step_count": 3, "sidechain_count": 0, "steps": [{"ts": "2026-05-29T22:02:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 68, "cache_create": 5317, "cache_read": 1525, "output": 668, "total": 7578, "cache_create_5m": 5317, "cache_create_1h": 0}, {"ts": "2026-05-29T22:03:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 205, "cache_create": 3502, "cache_read": 3859, "output": 1550, "total": 9116, "cache_create_5m": 3502, "cache_create_1h": 0}, {"ts": "2026-05-29T22:06:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 198, "cache_create": 4119, "cache_read": 4932, "output": 1499, "total": 10748, "cache_create_5m": 4119, "cache_create_1h": 0}], "totals": {"input": 471, "cache_create": 12938, "cache_read": 10316, "output": 3717, "total": 27442, "cache_create_5m": 12938, "cache_create_1h": 0}}, {"project_slug": "-Users-dev-ml-pipeline", "project_path": "/Users/dev/ml-pipeline", "id": "39263059-a170-a09f-953f-0fd6f29d0da9", "title": "Cache feature embeddings between runs", "branch": "perf/embeddings", "started": "2026-05-29T16:02:00.000Z", "ended": "2026-05-29T16:24:00.000Z", "step_count": 23, "sidechain_count": 12, "steps": [{"ts": "2026-05-29T16:02:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 244, "cache_create": 12363, "cache_read": 19173, "output": 1300, "total": 33080, "cache_create_5m": 12363, "cache_create_1h": 0}, {"ts": "2026-05-29T16:03:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 278, "cache_create": 14629, "cache_read": 8604, "output": 1300, "total": 24811, "cache_create_5m": 14629, "cache_create_1h": 0}, {"ts": "2026-05-29T16:04:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 310, "cache_create": 938, "cache_read": 15501, "output": 217, "total": 16966, "cache_create_5m": 938, "cache_create_1h": 0}, {"ts": "2026-05-29T16:04:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 223, "cache_create": 10834, "cache_read": 11124, "output": 876, "total": 23057, "cache_create_5m": 10834, "cache_create_1h": 0}, {"ts": "2026-05-29T16:05:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 193, "cache_create": 366, "cache_read": 36400, "output": 932, "total": 37891, "cache_create_5m": 366, "cache_create_1h": 0}, {"ts": "2026-05-29T16:05:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 148, "cache_create": 898, "cache_read": 24038, "output": 457, "total": 25541, "cache_create_5m": 898, "cache_create_1h": 0}, {"ts": "2026-05-29T16:05:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 242, "cache_create": 464, "cache_read": 23084, "output": 1427, "total": 25217, "cache_create_5m": 464, "cache_create_1h": 0}, {"ts": "2026-05-29T16:06:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 205, "cache_create": 424, "cache_read": 39068, "output": 952, "total": 40649, "cache_create_5m": 424, "cache_create_1h": 0}, {"ts": "2026-05-29T16:06:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 277, "cache_create": 389, "cache_read": 39664, "output": 1168, "total": 41498, "cache_create_5m": 389, "cache_create_1h": 0}, {"ts": "2026-05-29T16:07:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 155, "cache_create": 600, "cache_read": 50715, "output": 539, "total": 52009, "cache_create_5m": 600, "cache_create_1h": 0}, {"ts": "2026-05-29T16:07:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 141, "cache_create": 751, "cache_read": 23647, "output": 1487, "total": 26026, "cache_create_5m": 751, "cache_create_1h": 0}, {"ts": "2026-05-29T16:09:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 62, "cache_create": 113, "cache_read": 66001, "output": 808, "total": 66984, "cache_create_5m": 113, "cache_create_1h": 0}, {"ts": "2026-05-29T16:09:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 219, "cache_create": 1088, "cache_read": 46700, "output": 1181, "total": 49188, "cache_create_5m": 1088, "cache_create_1h": 0}, {"ts": "2026-05-29T16:09:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 169, "cache_create": 647, "cache_read": 31090, "output": 431, "total": 32337, "cache_create_5m": 647, "cache_create_1h": 0}, {"ts": "2026-05-29T16:10:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 88, "cache_create": 269, "cache_read": 53134, "output": 1693, "total": 55184, "cache_create_5m": 269, "cache_create_1h": 0}, {"ts": "2026-05-29T16:11:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 88, "cache_create": 475, "cache_read": 67977, "output": 742, "total": 69282, "cache_create_5m": 475, "cache_create_1h": 0}, {"ts": "2026-05-29T16:11:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 262, "cache_create": 509, "cache_read": 56406, "output": 1295, "total": 58472, "cache_create_5m": 509, "cache_create_1h": 0}, {"ts": "2026-05-29T16:13:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 102, "cache_create": 418, "cache_read": 116491, "output": 1169, "total": 118180, "cache_create_5m": 418, "cache_create_1h": 0}, {"ts": "2026-05-29T16:15:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 222, "cache_create": 96, "cache_read": 109534, "output": 1661, "total": 111513, "cache_create_5m": 96, "cache_create_1h": 0}, {"ts": "2026-05-29T16:18:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 196, "cache_create": 858, "cache_read": 155736, "output": 761, "total": 157551, "cache_create_5m": 858, "cache_create_1h": 0}, {"ts": "2026-05-29T16:20:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 273, "cache_create": 680, "cache_read": 165841, "output": 1110, "total": 167904, "cache_create_5m": 680, "cache_create_1h": 0}, {"ts": "2026-05-29T16:22:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 88, "cache_create": 761, "cache_read": 195958, "output": 237, "total": 197044, "cache_create_5m": 761, "cache_create_1h": 0}, {"ts": "2026-05-29T16:24:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 187, "cache_create": 737, "cache_read": 210071, "output": 1330, "total": 212325, "cache_create_5m": 737, "cache_create_1h": 0}], "totals": {"input": 4372, "cache_create": 49307, "cache_read": 1565957, "output": 23073, "total": 1642709, "cache_create_5m": 49307, "cache_create_1h": 0}}, {"project_slug": "-Users-dev-infra-cli", "project_path": "/Users/dev/infra-cli", "id": "6cad4a26-0f21-d3ac-90c1-f28c1fb17c23", "title": "Add a --dry-run flag to rollout", "branch": "feat/dry-run", "started": "2026-05-29T08:02:00.000Z", "ended": "2026-05-29T08:08:00.000Z", "step_count": 4, "sidechain_count": 0, "steps": [{"ts": "2026-05-29T08:02:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 94, "cache_create": 14023, "cache_read": 9394, "output": 1672, "total": 25183, "cache_create_5m": 14023, "cache_create_1h": 0}, {"ts": "2026-05-29T08:05:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 300, "cache_create": 384, "cache_read": 15003, "output": 1505, "total": 17192, "cache_create_5m": 384, "cache_create_1h": 0}, {"ts": "2026-05-29T08:07:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 71, "cache_create": 309, "cache_read": 25256, "output": 1634, "total": 27270, "cache_create_5m": 309, "cache_create_1h": 0}, {"ts": "2026-05-29T08:08:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 298, "cache_create": 12, "cache_read": 28484, "output": 683, "total": 29477, "cache_create_5m": 12, "cache_create_1h": 0}], "totals": {"input": 763, "cache_create": 14728, "cache_read": 78137, "output": 5494, "total": 99122, "cache_create_5m": 14728, "cache_create_1h": 0}}, {"project_slug": "-Users-dev-infra-cli", "project_path": "/Users/dev/infra-cli", "id": "6f03675a-6b0d-11e2-3d9c-8d111738f7d9", "title": "Port the deploy script from bash to Python", "branch": "main", "started": "2026-05-29T04:02:00.000Z", "ended": "2026-05-29T04:17:00.000Z", "step_count": 14, "sidechain_count": 6, "steps": [{"ts": "2026-05-29T04:02:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 224, "cache_create": 14915, "cache_read": 14073, "output": 653, "total": 29865, "cache_create_5m": 14915, "cache_create_1h": 0}, {"ts": "2026-05-29T04:04:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 316, "cache_create": 827, "cache_read": 20266, "output": 1128, "total": 22537, "cache_create_5m": 827, "cache_create_1h": 0}, {"ts": "2026-05-29T04:04:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 247, "cache_create": 11087, "cache_read": 7980, "output": 469, "total": 19783, "cache_create_5m": 11087, "cache_create_1h": 0}, {"ts": "2026-05-29T04:06:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 140, "cache_create": 525, "cache_read": 16790, "output": 606, "total": 18061, "cache_create_5m": 525, "cache_create_1h": 0}, {"ts": "2026-05-29T04:07:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 211, "cache_create": 973, "cache_read": 43269, "output": 335, "total": 44788, "cache_create_5m": 973, "cache_create_1h": 0}, {"ts": "2026-05-29T04:07:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 108, "cache_create": 513, "cache_read": 20758, "output": 478, "total": 21857, "cache_create_5m": 513, "cache_create_1h": 0}, {"ts": "2026-05-29T04:08:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 234, "cache_create": 698, "cache_read": 33427, "output": 615, "total": 34974, "cache_create_5m": 698, "cache_create_1h": 0}, {"ts": "2026-05-29T04:09:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 297, "cache_create": 604, "cache_read": 51805, "output": 379, "total": 53085, "cache_create_5m": 604, "cache_create_1h": 0}, {"ts": "2026-05-29T04:10:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 116, "cache_create": 1046, "cache_read": 41464, "output": 1325, "total": 43951, "cache_create_5m": 1046, "cache_create_1h": 0}, {"ts": "2026-05-29T04:12:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 299, "cache_create": 67, "cache_read": 59790, "output": 1669, "total": 61825, "cache_create_5m": 67, "cache_create_1h": 0}, {"ts": "2026-05-29T04:12:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 89, "cache_create": 121, "cache_read": 49602, "output": 607, "total": 50419, "cache_create_5m": 121, "cache_create_1h": 0}, {"ts": "2026-05-29T04:15:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 315, "cache_create": 125, "cache_read": 76678, "output": 1319, "total": 78437, "cache_create_5m": 125, "cache_create_1h": 0}, {"ts": "2026-05-29T04:16:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 40, "cache_create": 802, "cache_read": 90921, "output": 486, "total": 92249, "cache_create_5m": 802, "cache_create_1h": 0}, {"ts": "2026-05-29T04:17:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 316, "cache_create": 791, "cache_read": 83573, "output": 692, "total": 85372, "cache_create_5m": 791, "cache_create_1h": 0}], "totals": {"input": 2952, "cache_create": 33094, "cache_read": 610396, "output": 10761, "total": 657203, "cache_create_5m": 33094, "cache_create_1h": 0}}, {"project_slug": "-Users-dev-acme-webshop", "project_path": "/Users/dev/acme-webshop", "id": "0ed90475-e8e2-81e7-36f6-1600099950d8", "title": "Wire order-confirmation email template", "branch": "feat/emails", "started": "2026-05-28T19:03:00.000Z", "ended": "2026-05-28T19:11:00.000Z", "step_count": 9, "sidechain_count": 4, "steps": [{"ts": "2026-05-28T19:03:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 255, "cache_create": 10178, "cache_read": 8053, "output": 652, "total": 19138, "cache_create_5m": 10178, "cache_create_1h": 0}, {"ts": "2026-05-28T19:04:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 188, "cache_create": 15532, "cache_read": 4601, "output": 1633, "total": 21954, "cache_create_5m": 15532, "cache_create_1h": 0}, {"ts": "2026-05-28T19:05:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 287, "cache_create": 190, "cache_read": 20105, "output": 460, "total": 21042, "cache_create_5m": 190, "cache_create_1h": 0}, {"ts": "2026-05-28T19:05:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 259, "cache_create": 182, "cache_read": 9181, "output": 1671, "total": 11293, "cache_create_5m": 182, "cache_create_1h": 0}, {"ts": "2026-05-28T19:07:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 200, "cache_create": 317, "cache_read": 20010, "output": 1447, "total": 21974, "cache_create_5m": 317, "cache_create_1h": 0}, {"ts": "2026-05-28T19:08:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 64, "cache_create": 461, "cache_read": 22392, "output": 695, "total": 23612, "cache_create_5m": 461, "cache_create_1h": 0}, {"ts": "2026-05-28T19:09:00.000Z", "model": "claude-haiku-4-5-20251001", "sidechain": true, "input": 75, "cache_create": 174, "cache_read": 25564, "output": 1214, "total": 27027, "cache_create_5m": 174, "cache_create_1h": 0}, {"ts": "2026-05-28T19:10:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 54, "cache_create": 265, "cache_read": 44083, "output": 1357, "total": 45759, "cache_create_5m": 265, "cache_create_1h": 0}, {"ts": "2026-05-28T19:11:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 199, "cache_create": 575, "cache_read": 38620, "output": 1154, "total": 40548, "cache_create_5m": 575, "cache_create_1h": 0}], "totals": {"input": 1581, "cache_create": 27874, "cache_read": 192609, "output": 10283, "total": 232347, "cache_create_5m": 27874, "cache_create_1h": 0}}, {"project_slug": "-Users-dev-acme-webshop", "project_path": "/Users/dev/acme-webshop", "id": "128b2f33-d23f-892f-1818-95315d9dc9f8", "title": "Track down flaky cart-total test", "branch": "main", "started": "2026-05-28T16:01:00.000Z", "ended": "2026-05-28T16:18:00.000Z", "step_count": 9, "sidechain_count": 0, "steps": [{"ts": "2026-05-28T16:01:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 141, "cache_create": 11551, "cache_read": 4545, "output": 386, "total": 16623, "cache_create_5m": 11551, "cache_create_1h": 0}, {"ts": "2026-05-28T16:02:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 248, "cache_create": 10067, "cache_read": 9284, "output": 1678, "total": 21277, "cache_create_5m": 10067, "cache_create_1h": 0}, {"ts": "2026-05-28T16:05:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 141, "cache_create": 7415, "cache_read": 9375, "output": 1444, "total": 18375, "cache_create_5m": 7415, "cache_create_1h": 0}, {"ts": "2026-05-28T16:08:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 292, "cache_create": 12755, "cache_read": 15072, "output": 1664, "total": 29783, "cache_create_5m": 12755, "cache_create_1h": 0}, {"ts": "2026-05-28T16:11:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 116, "cache_create": 11619, "cache_read": 17065, "output": 238, "total": 29038, "cache_create_5m": 11619, "cache_create_1h": 0}, {"ts": "2026-05-28T16:14:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 248, "cache_create": 8061, "cache_read": 20448, "output": 1606, "total": 30363, "cache_create_5m": 8061, "cache_create_1h": 0}, {"ts": "2026-05-28T16:16:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 262, "cache_create": 7616, "cache_read": 32235, "output": 1414, "total": 41527, "cache_create_5m": 7616, "cache_create_1h": 0}, {"ts": "2026-05-28T16:17:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 196, "cache_create": 8361, "cache_read": 37096, "output": 913, "total": 46566, "cache_create_5m": 8361, "cache_create_1h": 0}, {"ts": "2026-05-28T16:18:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 116, "cache_create": 11979, "cache_read": 34785, "output": 394, "total": 47274, "cache_create_5m": 11979, "cache_create_1h": 0}], "totals": {"input": 1760, "cache_create": 89424, "cache_read": 179905, "output": 9737, "total": 280826, "cache_create_5m": 89424, "cache_create_1h": 0}}, {"project_slug": "-Users-dev-acme-webshop", "project_path": "/Users/dev/acme-webshop", "id": "52e6b438-f2a7-269e-6513-0c5ca6a3a450", "title": "Add coupon code validation to checkout", "branch": "feat/coupons", "started": "2026-05-28T09:02:00.000Z", "ended": "2026-05-28T09:15:00.000Z", "step_count": 12, "sidechain_count": 5, "steps": [{"ts": "2026-05-28T09:02:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 90, "cache_create": 11891, "cache_read": 9515, "output": 1006, "total": 22502, "cache_create_5m": 11891, "cache_create_1h": 0}, {"ts": "2026-05-28T09:04:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 124, "cache_create": 895, "cache_read": 20134, "output": 1295, "total": 22448, "cache_create_5m": 895, "cache_create_1h": 0}, {"ts": "2026-05-28T09:04:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 122, "cache_create": 9760, "cache_read": 5404, "output": 785, "total": 16071, "cache_create_5m": 9760, "cache_create_1h": 0}, {"ts": "2026-05-28T09:05:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 163, "cache_create": 1001, "cache_read": 31989, "output": 945, "total": 34098, "cache_create_5m": 1001, "cache_create_1h": 0}, {"ts": "2026-05-28T09:06:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 48, "cache_create": 525, "cache_read": 13660, "output": 1502, "total": 15735, "cache_create_5m": 525, "cache_create_1h": 0}, {"ts": "2026-05-28T09:07:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 139, "cache_create": 780, "cache_read": 20908, "output": 798, "total": 22625, "cache_create_5m": 780, "cache_create_1h": 0}, {"ts": "2026-05-28T09:08:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 227, "cache_create": 938, "cache_read": 41996, "output": 666, "total": 43827, "cache_create_5m": 938, "cache_create_1h": 0}, {"ts": "2026-05-28T09:08:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 158, "cache_create": 994, "cache_read": 23952, "output": 931, "total": 26035, "cache_create_5m": 994, "cache_create_1h": 0}, {"ts": "2026-05-28T09:09:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 289, "cache_create": 945, "cache_read": 62025, "output": 492, "total": 63751, "cache_create_5m": 945, "cache_create_1h": 0}, {"ts": "2026-05-28T09:10:00.000Z", "model": "claude-sonnet-4-6", "sidechain": true, "input": 232, "cache_create": 750, "cache_read": 38916, "output": 1138, "total": 41036, "cache_create_5m": 750, "cache_create_1h": 0}, {"ts": "2026-05-28T09:12:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 142, "cache_create": 1097, "cache_read": 77022, "output": 247, "total": 78508, "cache_create_5m": 1097, "cache_create_1h": 0}, {"ts": "2026-05-28T09:15:00.000Z", "model": "claude-opus-4-8", "sidechain": false, "input": 151, "cache_create": 360, "cache_read": 69237, "output": 1315, "total": 71063, "cache_create_5m": 360, "cache_create_1h": 0}], "totals": {"input": 1885, "cache_create": 29936, "cache_read": 414758, "output": 11120, "total": 457699, "cache_create_5m": 29936, "cache_create_1h": 0}}]};
+const DEFAULT_PROJECT = "all";
+const CATS = ["input", "cache_create", "cache_read", "output"];
+// Effective-cost weights relative to fresh input (=1), per Anthropic prompt-cache
+// pricing: cache read 0.1x, 5m cache write 1.25x, 1h cache write 2x, output ~5x.
+const W = { input: 1, read: 0.1, write5m: 1.25, write1h: 2.0, writeDefault: 1.25, output: 5 };
+// Cross-model price factor: a model's input price relative to Opus input
+// (Opus 1.0, Sonnet ~0.2, Haiku ~0.067). Lets effective cost sum across models in
+// Opus-input-equivalent units. Unknown models are counted at the Opus rate.
+const PRICE = { opus: 1.0, sonnet: 0.2, haiku: 0.0667 };
+const STATE = { slug: "all", mode: "raw" };
+
+function modelFamily(m) {
+  m = m || "";
+  if (m.includes("opus")) return "opus";
+  if (m.includes("sonnet")) return "sonnet";
+  if (m.includes("haiku")) return "haiku";
+  return m ? "other" : "unknown";
+}
+function priceFactor(m) {
+  const f = PRICE[modelFamily(m)];
+  return f != null ? f : 1.0;
+}
+
+function fmt(n) {
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return String(Math.round(n));
+}
+function fmtFull(n) { return Math.round(n).toLocaleString("en-US"); }
+function fmtTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+}
+function fmtDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " " + fmtTime(iso);
+}
+function shortModel(m) { return m.replace(/^claude-/, "").replace(/-\d{8}$/, ""); }
+
+function rawCats(o) {
+  return { input: o.input || 0, cache_create: o.cache_create || 0,
+    cache_read: o.cache_read || 0, output: o.output || 0 };
+}
+function zeroCats() { return { input: 0, cache_create: 0, cache_read: 0, output: 0 }; }
+function addCats(a, b) { for (const k of CATS) a[k] += b[k]; return a; }
+function sumCats(c) { return c.input + c.cache_create + c.cache_read + c.output; }
+
+// Effective (Opus-input-equivalent) categories for ONE step, scaled by its model price.
+function effCatsStep(st) {
+  const known = (st.cache_create_5m || 0) + (st.cache_create_1h || 0);
+  const unknown = Math.max(0, (st.cache_create || 0) - known);
+  const f = priceFactor(st.model);
+  return {
+    input: f * (st.input || 0) * W.input,
+    cache_create: f * ((st.cache_create_5m || 0) * W.write5m
+      + (st.cache_create_1h || 0) * W.write1h + unknown * W.writeDefault),
+    cache_read: f * (st.cache_read || 0) * W.read,
+    output: f * (st.output || 0) * W.output,
+  };
+}
+function effCatsOf(steps) {
+  const acc = zeroCats();
+  for (const st of steps) addCats(acc, effCatsStep(st));
+  return acc;
+}
+// Category object for a session in the chosen mode (eff summed per-step for pricing).
+function sessionCats(s, mode) {
+  return mode === "eff" ? effCatsOf(s.steps) : rawCats(s.totals);
+}
+
+function bar(cats, scale) {
+  const tot = sumCats(cats);
+  const width = scale > 0 ? Math.max(2, (tot / scale) * 100) : 0;
+  let inner = "";
+  for (const k of CATS) {
+    const pct = tot > 0 ? (cats[k] / tot) * 100 : 0;
+    inner += `<span class="seg-${k}" style="width:${pct}%"></span>`;
+  }
+  return `<div class="bar" style="width:${width}%">${inner}</div>`;
+}
+
+function sessionsFor(slug) {
+  return slug === "all" ? DATA.sessions : DATA.sessions.filter(s => s.project_slug === slug);
+}
+
+function render() {
+  const { slug, mode } = STATE;
+  const sessions = sessionsFor(slug);
+
+  const sum = zeroCats();
+  let rawTotal = 0;
+  const allSteps = [];
+  for (const s of sessions) {
+    addCats(sum, rawCats(s.totals));
+    rawTotal += s.totals.total || 0;
+    for (const st of s.steps) allSteps.push(st);
+  }
+  const ratio = sum.cache_create > 0 ? sum.cache_read / sum.cache_create : 0;
+  const ratioOk = ratio >= 3;
+  const hasWrites = sum.cache_create > 0;
+  const effSum = sumCats(effCatsOf(allSteps));
+
+  const cards = [
+    ["Chats", String(sessions.length), "", ""],
+    ["Total tokens", fmt(rawTotal), fmtFull(rawTotal), ""],
+    ["Effective cost", fmt(effSum), "opus-input-equiv", ""],
+    ["Read : write", hasWrites ? ratio.toFixed(1) + ":1" : "n/a",
+      hasWrites ? (ratioOk ? "healthy reuse" : "thrash risk (<3:1)") : "",
+      hasWrites ? (ratioOk ? "ok" : "warn") : ""],
+    ["Cache read", fmt(sum.cache_read), "", ""],
+    ["Cache write", fmt(sum.cache_create), "", ""],
+    ["Output", fmt(sum.output), "", ""],
+    ["Input (fresh)", fmt(sum.input), "", ""],
+  ];
+  document.getElementById("cards").innerHTML = cards.map(
+    ([k, v, sub, cls]) => `<div class="card"><div class="k">${k}</div>` +
+      `<div class="v${cls ? " " + cls : ""}">${v}</div>` +
+      (sub ? `<div class="sub">${sub}</div>` : "") + `</div>`).join("");
+
+  renderByModel(allSteps);
+
+  document.getElementById("totalHead").textContent = mode === "eff" ? "Eff. cost" : "Total";
+  document.getElementById("weights").textContent = mode === "eff"
+    ? "effective = Opus-input-equivalents: cache read 0.1x, write 1.25-2x, output 5x; Sonnet x0.2, Haiku x0.07"
+    : "";
+
+  const measureSess = s => sumCats(sessionCats(s, mode));
+  const sorted = sessions.slice().sort((a, b) => measureSess(b) - measureSess(a));
+  const scale = sorted.reduce((m, s) => Math.max(m, measureSess(s)), 0);
+  const rows = document.getElementById("rows");
+  rows.innerHTML = "";
+  document.getElementById("empty").style.display = sessions.length ? "none" : "block";
+
+  for (const s of sorted) {
+    const tr = document.createElement("tr");
+    tr.className = "session";
+    const r = s.totals.cache_create > 0 ? s.totals.cache_read / s.totals.cache_create : 0;
+    const rwTxt = s.totals.cache_create > 0 ? r.toFixed(1) : "n/a";
+    const rwCls = (s.totals.cache_create > 0 && r < 3) ? " warn" : "";
+    const chain = s.sidechain_count ? ` <span class="meta">(${s.sidechain_count} sub-agent)</span>` : "";
+    const cats = sessionCats(s, mode);
+    tr.innerHTML =
+      `<td><div class="title">${escapeHtml(s.title)}</div>` +
+      `<div class="meta">${fmtDate(s.started)} &middot; ${s.id.slice(0, 8)}${chain}</div></td>` +
+      `<td class="meta">${escapeHtml(s.branch)}</td>` +
+      `<td class="num">${s.step_count}</td>` +
+      `<td class="num"><span class="rw${rwCls}">${rwTxt}</span></td>` +
+      `<td class="num">${fmt(sumCats(cats))}</td>` +
+      `<td>${bar(cats, scale)}</td>`;
+    const detail = document.createElement("tr");
+    detail.className = "detail";
+    detail.style.display = "none";
+    detail.innerHTML = `<td colspan="6"><div class="steps"></div></td>`;
+    tr.addEventListener("click", () => {
+      const open = detail.style.display !== "none";
+      detail.style.display = open ? "none" : "table-row";
+      if (!open) buildSteps(detail.querySelector(".steps"), s, mode);
+    });
+    rows.appendChild(tr);
+    rows.appendChild(detail);
+  }
+}
+
+function renderByModel(steps) {
+  const by = {};
+  for (const st of steps) {
+    const fam = modelFamily(st.model);
+    const b = by[fam] || (by[fam] = { steps: 0, raw: 0, eff: 0 });
+    b.steps += 1;
+    b.raw += st.total || 0;
+    b.eff += sumCats(effCatsStep(st));
+  }
+  const fams = Object.keys(by).sort((a, b) => by[b].eff - by[a].eff);
+  const el = document.getElementById("bymodel");
+  if (!fams.length) { el.innerHTML = ""; return; }
+  const totalEff = fams.reduce((t, f) => t + by[f].eff, 0) || 1;
+  let html = `<div class="bm-title">By model (effective cost share)</div>`;
+  for (const f of fams) {
+    const b = by[f];
+    const pct = (b.eff / totalEff) * 100;
+    html +=
+      `<div class="bm-row">` +
+      `<span class="bm-name bm-${f}">${f}</span>` +
+      `<span class="bm-track"><span class="bm-fill bm-${f}" style="width:${pct}%"></span></span>` +
+      `<span class="bm-pct">${pct.toFixed(0)}%</span>` +
+      `<span class="bm-meta">${fmt(b.raw)} raw &middot; ${fmt(b.eff)} eff &middot; ${b.steps} steps</span>` +
+      `</div>`;
+  }
+  el.innerHTML = html;
+}
+
+function buildSteps(container, s, mode) {
+  const cats = s.steps.map(st => mode === "eff" ? effCatsStep(st) : rawCats(st));
+  const scale = cats.reduce((m, c) => Math.max(m, sumCats(c)), 0);
+  let html = `<h4>${s.step_count} steps</h4>`;
+  s.steps.forEach((st, i) => {
+    const c = cats[i];
+    html +=
+      `<div class="step">` +
+      `<span class="stime">${fmtTime(st.ts)}</span>` +
+      `<span class="smodel">${escapeHtml(shortModel(st.model))}${st.sidechain ? ' <span class="schain">&#x21b3;</span>' : ""}</span>` +
+      bar(c, scale) +
+      `<span class="num" style="color:var(--muted)">${fmtFull(sumCats(c))}</span>` +
+      `</div>`;
+  });
+  container.innerHTML = html;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function init() {
+  const sel = document.getElementById("project");
+  const opts = [`<option value="all">All projects</option>`];
+  for (const p of DATA.projects) {
+    opts.push(`<option value="${p.slug}">${escapeHtml(p.name)} (${fmt(p.total)})</option>`);
+  }
+  sel.innerHTML = opts.join("");
+  sel.value = DEFAULT_PROJECT;
+  if (sel.value !== DEFAULT_PROJECT) sel.value = "all";
+  STATE.slug = sel.value;
+  sel.addEventListener("change", () => { STATE.slug = sel.value; render(); });
+  for (const btn of document.querySelectorAll(".seg button")) {
+    btn.addEventListener("click", () => {
+      STATE.mode = btn.dataset.mode;
+      for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("on", b === btn);
+      render();
+    });
+  }
+  document.getElementById("gen").textContent =
+    "generated " + new Date(DATA.generatedAt).toLocaleString("en-US");
+  render();
+}
+init();
+</script>
+</body>
+</html>
